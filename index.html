@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="only light">
   <title>Dominik Notepad</title>
   <style>
     /*
@@ -22,6 +22,12 @@
     }
 
     :root {
+      /* "only light" tells Chrome/Edge not to auto-invert this page
+         (the usual cause of a black printout with white writing). */
+      color-scheme: only light;
+      forced-color-adjust: none;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
       --font-size: 32px;
       /* Dominik Hand's metrics are 1000 up / 500 down, so line-height
          is 1.5 × font-size. Ruled lines use the same value so writing
@@ -45,6 +51,10 @@
       background: radial-gradient(ellipse at top, #4a5850 0%, var(--desk) 70%);
       color: #f3efe6;
       font-family: var(--ui-font);
+      color-scheme: only light;
+      forced-color-adjust: none;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
     }
 
     body {
@@ -300,10 +310,16 @@
       @page { margin: 0.5in; }
 
       html, body {
-        background: #fff !important;
+        /* Literal hex colors only — no CSS variables here, so a
+           dark-mode pass cannot invert a custom property and surprise us. */
+        background: #ffffff !important;
         padding: 0 !important;
         margin: 0 !important;
-        color: var(--ink);
+        color: #1c1c1c !important;
+        color-scheme: only light;
+        forced-color-adjust: none;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
       }
 
       .app, .toast { display: none !important; }
@@ -312,26 +328,28 @@
         display: block;
         margin: 0;
         padding: var(--line-height) 0.15in calc(var(--line-height) * 1.5) calc(var(--margin-x) + 12px);
-        background-color: #fff;
+        background-color: #ffffff !important;
+        /* Ruled-line colors are literal too (blue rules, red margin). */
         background-image:
           linear-gradient(
             to right,
             transparent var(--margin-x),
-            var(--margin-rule) var(--margin-x),
-            var(--margin-rule) calc(var(--margin-x) + 2px),
+            #d96a6a var(--margin-x),
+            #d96a6a calc(var(--margin-x) + 2px),
             transparent calc(var(--margin-x) + 2px)
           ),
           repeating-linear-gradient(
             to bottom,
             transparent 0,
             transparent calc(var(--line-height) - 1px),
-            var(--rule) calc(var(--line-height) - 1px),
-            var(--rule) var(--line-height)
+            #b7d0e8 calc(var(--line-height) - 1px),
+            #b7d0e8 var(--line-height)
           );
         font-family: "Dominik Hand", sans-serif;
         font-size: var(--font-size);
         line-height: var(--line-height);
-        color: var(--ink);
+        /* Default blue ink; body.print-ink-* overrides below. */
+        color: #1c4ea8 !important;
         font-weight: normal;
         font-synthesis: none;
         font-feature-settings: "calt" 1, "liga" 1;
@@ -341,9 +359,15 @@
         overflow-wrap: break-word;
         word-wrap: break-word;
         min-height: 10in;
+        color-scheme: only light;
+        forced-color-adjust: none;
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
+
+      body.print-ink-black .print-sheet { color: #1c1c1c !important; }
+      body.print-ink-pencil .print-sheet { color: #6b6b6b !important; }
+      body.print-ink-blue .print-sheet { color: #1c4ea8 !important; }
 
       /* Toggle: Print with lines off. Keep the handwriting only. */
       body.print-plain .print-sheet {
@@ -373,7 +397,8 @@
         <button type="button" id="newBtn" title="Clear the page">New page</button>
         <button type="button" id="openBtn" title="Open a .txt file">Open</button>
         <button type="button" id="saveBtn" title="Download a .txt file (Ctrl or Cmd + S)">Save</button>
-        <button type="button" id="printBtn" class="primary" title="Opens the print dialog. Choose Save as PDF to keep a copy.">Print / Save as PDF</button>
+        <button type="button" id="printBtn" title="Opens the browser print dialog.">Print</button>
+        <button type="button" id="pdfBtn" class="primary" title="Downloads a PDF of your notes as images, so printers cannot invert the colors.">Download PDF</button>
         <input type="file" id="fileInput" accept=".txt,text/plain" hidden>
 
         <div class="group">
@@ -401,7 +426,9 @@
     <p class="hint">
       This page types only in your handwriting. The font has letters, spaces,
       and a period so far — numbers and other punctuation aren't in it yet,
-      so they get left out if you type or paste them.
+      so they get left out if you type or paste them. Use Download PDF when
+      you want a copy that will print as dark ink on white paper anywhere,
+      including at school.
     </p>
 
     <main class="desk">
@@ -487,6 +514,11 @@
       function syncPrint() {
         printSheet.textContent = editor.value;
         document.body.classList.toggle("print-plain", !printLines.checked);
+        document.body.classList.remove("print-ink-blue", "print-ink-black", "print-ink-pencil");
+        var inkName = "blue";
+        if (inkColor === "#1c1c1c") inkName = "black";
+        else if (inkColor === "#6b6b6b") inkName = "pencil";
+        document.body.classList.add("print-ink-" + inkName);
       }
 
       function setSize(px) {
@@ -503,6 +535,7 @@
         document.querySelectorAll(".swatch").forEach(function (btn) {
           btn.setAttribute("aria-pressed", btn.getAttribute("data-color") === color ? "true" : "false");
         });
+        syncPrint();
       }
 
       function currentState() {
@@ -650,6 +683,331 @@
         reader.readAsText(file);
       });
 
+
+      /* ============================================================
+         Download PDF
+         Paint each letter-size page onto a canvas (white paper, dark
+         ink, optional notebook rules) and wrap those canvases in a
+         tiny PDF as JPEG images. Because the page is a picture, a
+         browser or printer cannot invert the colors the way it can
+         with live HTML. No external libraries.
+         ============================================================ */
+
+      var PDF_DPI = 200;           /* 150–200 is plenty for handwriting */
+      var PDF_PAGE_W_IN = 8.5;
+      var PDF_PAGE_H_IN = 11;
+      var PDF_MARGIN_IN = 0.5;     /* matches @page margin in the print CSS */
+
+      function downloadBlob(bytes, filename, mime) {
+        var blob = new Blob([bytes], { type: mime });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      }
+
+      /* Split one paragraph (no newlines) into wrapped lines that fit
+         maxWidth, breaking a single long word by character if needed. */
+      function wrapParagraph(ctx, text, maxWidth) {
+        if (text === "") return [""];
+        var words = text.split(" ");
+        var lines = [];
+        var current = "";
+
+        function breakWord(word) {
+          var pieces = [];
+          var chunk = "";
+          for (var i = 0; i < word.length; i++) {
+            var trial = chunk + word[i];
+            if (chunk && ctx.measureText(trial).width > maxWidth) {
+              pieces.push(chunk);
+              chunk = word[i];
+            } else {
+              chunk = trial;
+            }
+          }
+          if (chunk) pieces.push(chunk);
+          return pieces.length ? pieces : [""];
+        }
+
+        for (var i = 0; i < words.length; i++) {
+          var word = words[i];
+          var trial = current ? current + " " + word : word;
+          if (ctx.measureText(trial).width <= maxWidth) {
+            current = trial;
+            continue;
+          }
+          if (current) {
+            lines.push(current);
+            current = "";
+          }
+          if (ctx.measureText(word).width <= maxWidth) {
+            current = word;
+          } else {
+            var pieces = breakWord(word);
+            for (var j = 0; j < pieces.length - 1; j++) lines.push(pieces[j]);
+            current = pieces[pieces.length - 1];
+          }
+        }
+        lines.push(current);
+        return lines;
+      }
+
+      /* Turn the note into one or more letter-size canvases. */
+      function renderNotePages() {
+        var scale = PDF_DPI / 96;
+        var canvasW = Math.round(PDF_PAGE_W_IN * PDF_DPI);
+        var canvasH = Math.round(PDF_PAGE_H_IN * PDF_DPI);
+        var margin = PDF_MARGIN_IN * PDF_DPI;
+
+        var rootStyles = window.getComputedStyle(document.documentElement);
+        var fontSizeCss = parseFloat(rootStyles.getPropertyValue("--font-size")) || 32;
+        var marginXCss = parseFloat(rootStyles.getPropertyValue("--margin-x")) || 56;
+        var fontPx = fontSizeCss * scale;
+        var lineHeight = fontPx * 1.5;
+        var marginX = marginXCss * scale;
+        var rightPad = 0.15 * PDF_DPI;
+        var topPad = lineHeight;
+        var bottomPad = lineHeight * 1.5;
+        var withLines = printLines.checked;
+        var leftPad = withLines ? (marginX + 12 * scale) : 0;
+
+        var contentLeft = margin + leftPad;
+        var contentRight = canvasW - margin - rightPad;
+        var maxWidth = Math.max(20, contentRight - contentLeft);
+        var contentTop = margin;
+        var contentBottom = canvasH - margin - bottomPad;
+
+        /* Probe font metrics on an off-screen canvas so wrapping and
+           pagination use the same face that we paint with. */
+        var probe = document.createElement("canvas");
+        var ctx = probe.getContext("2d");
+        ctx.font = fontPx + 'px "Dominik Hand"';
+        var metrics = ctx.measureText("Hg");
+        var ascent = (metrics.fontBoundingBoxAscent != null)
+          ? metrics.fontBoundingBoxAscent
+          : fontPx;
+        var descent = (metrics.fontBoundingBoxDescent != null)
+          ? metrics.fontBoundingBoxDescent
+          : fontPx * 0.5;
+        var halfLeading = (lineHeight - ascent - descent) / 2;
+        var startY = contentTop + topPad + halfLeading + ascent;
+
+        var paragraphs = String(editor.value).split("\n");
+        var allLines = [];
+        for (var i = 0; i < paragraphs.length; i++) {
+          var wrapped = wrapParagraph(ctx, paragraphs[i], maxWidth);
+          for (var j = 0; j < wrapped.length; j++) allLines.push(wrapped[j]);
+        }
+
+        var maxLines = 0;
+        var testY = startY;
+        while (testY + descent + halfLeading <= contentBottom + 0.5) {
+          maxLines++;
+          testY += lineHeight;
+        }
+        if (maxLines < 1) maxLines = 1;
+
+        var pageCount = Math.max(1, Math.ceil(allLines.length / maxLines));
+        var canvases = [];
+
+        for (var p = 0; p < pageCount; p++) {
+          var canvas = document.createElement("canvas");
+          canvas.width = canvasW;
+          canvas.height = canvasH;
+          var c = canvas.getContext("2d");
+          c.fillStyle = "#ffffff";
+          c.fillRect(0, 0, canvasW, canvasH);
+          c.font = fontPx + 'px "Dominik Hand"';
+          c.textAlign = "left";
+          c.textBaseline = "alphabetic";
+
+          if (withLines) {
+            c.strokeStyle = "#b7d0e8";
+            c.lineWidth = Math.max(1, scale);
+            var ruleY;
+            for (ruleY = contentTop + lineHeight; ruleY <= canvasH - margin + 0.5; ruleY += lineHeight) {
+              c.beginPath();
+              c.moveTo(margin, ruleY);
+              c.lineTo(canvasW - margin, ruleY);
+              c.stroke();
+            }
+            /* Red margin rule, 2 CSS pixels wide, at --margin-x. */
+            c.strokeStyle = "#d96a6a";
+            c.lineWidth = Math.max(1, 2 * scale);
+            var mx = margin + marginX + c.lineWidth / 2;
+            c.beginPath();
+            c.moveTo(mx, contentTop);
+            c.lineTo(mx, canvasH - margin);
+            c.stroke();
+          }
+
+          c.fillStyle = inkColor;
+          var slice = allLines.slice(p * maxLines, (p + 1) * maxLines);
+          for (var k = 0; k < slice.length; k++) {
+            c.fillText(slice[k], contentLeft, startY + k * lineHeight);
+          }
+          canvases.push(canvas);
+        }
+        return canvases;
+      }
+
+      /* JPEG-encode a canvas. Returns { data, width, height }. */
+      function canvasToJpeg(canvas, quality) {
+        if (quality == null) quality = 0.92;
+        return new Promise(function (resolve, reject) {
+          canvas.toBlob(function (blob) {
+            if (!blob) {
+              reject(new Error("Could not encode the page as a JPEG"));
+              return;
+            }
+            var reader = new FileReader();
+            reader.onload = function () {
+              resolve({
+                data: new Uint8Array(reader.result),
+                width: canvas.width,
+                height: canvas.height
+              });
+            };
+            reader.onerror = function () {
+              reject(reader.error || new Error("Could not read the JPEG"));
+            };
+            reader.readAsArrayBuffer(blob);
+          }, "image/jpeg", quality);
+        });
+      }
+
+      /* Minimal PDF writer: one Image XObject per page, /Filter /DCTDecode
+         (JPEG). Offsets in the xref table are byte-accurate. */
+      function strBytes(s) {
+        var out = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+        return out;
+      }
+
+      function concatBytes(parts) {
+        var total = 0;
+        var i;
+        for (i = 0; i < parts.length; i++) total += parts[i].length;
+        var out = new Uint8Array(total);
+        var offset = 0;
+        for (i = 0; i < parts.length; i++) {
+          out.set(parts[i], offset);
+          offset += parts[i].length;
+        }
+        return out;
+      }
+
+      function buildPdfFromJpegs(jpegs, pageWidthPt, pageHeightPt) {
+        var pieces = [];
+        var size = 0;
+        var offsets = [];
+
+        function emit(bytes) {
+          if (typeof bytes === "string") bytes = strBytes(bytes);
+          pieces.push(bytes);
+          size += bytes.length;
+        }
+        function beginObj(num) {
+          offsets[num] = size;
+          emit(String(num) + " 0 obj\n");
+        }
+        function endObj() {
+          emit("\nendobj\n");
+        }
+
+        /* Binary marker so readers treat the file as a binary PDF. */
+        emit("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+        var n = jpegs.length;
+        var totalObjs = 2 + n * 3;
+        var kids = [];
+        var i;
+        for (i = 0; i < n; i++) kids.push((3 + 3 * i) + " 0 R");
+
+        beginObj(1);
+        emit("<< /Type /Catalog /Pages 2 0 R >>");
+        endObj();
+
+        beginObj(2);
+        emit("<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + n + " >>");
+        endObj();
+
+        for (i = 0; i < n; i++) {
+          var pageObj = 3 + 3 * i;
+          var imageObj = 4 + 3 * i;
+          var contentObj = 5 + 3 * i;
+          var jpeg = jpegs[i];
+          var content = "q\n" + pageWidthPt + " 0 0 " + pageHeightPt + " 0 0 cm\n/Im" + i + " Do\nQ\n";
+
+          beginObj(pageObj);
+          emit(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+            pageWidthPt + " " + pageHeightPt +
+            "] /Resources << /XObject << /Im" + i + " " + imageObj +
+            " 0 R >> >> /Contents " + contentObj + " 0 R >>"
+          );
+          endObj();
+
+          beginObj(imageObj);
+          emit(
+            "<< /Type /XObject /Subtype /Image /Width " + jpeg.width +
+            " /Height " + jpeg.height +
+            " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " +
+            jpeg.data.length + " >>\nstream\n"
+          );
+          emit(jpeg.data);
+          emit("\nendstream");
+          endObj();
+
+          beginObj(contentObj);
+          emit("<< /Length " + content.length + " >>\nstream\n");
+          emit(content);
+          emit("endstream");
+          endObj();
+        }
+
+        var xrefPos = size;
+        emit("xref\n0 " + (totalObjs + 1) + "\n");
+        emit("0000000000 65535 f \n");
+        for (var obj = 1; obj <= totalObjs; obj++) {
+          var off = String(offsets[obj]);
+          while (off.length < 10) off = "0" + off;
+          emit(off + " 00000 n \n");
+        }
+        emit(
+          "trailer\n<< /Size " + (totalObjs + 1) +
+          " /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF\n"
+        );
+        return concatBytes(pieces);
+      }
+
+      async function downloadPdf() {
+        statusEl.textContent = "Making PDF…";
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+        if (document.fonts && document.fonts.load) {
+          try {
+            await document.fonts.load((parseFloat(sizeSlider.value) || 32) + 'px "Dominik Hand"');
+          } catch (e) {}
+        }
+
+        var canvases = renderNotePages();
+        var jpegs = [];
+        for (var i = 0; i < canvases.length; i++) {
+          jpegs.push(await canvasToJpeg(canvases[i], 0.92));
+        }
+        var pdf = buildPdfFromJpegs(jpegs, PDF_PAGE_W_IN * 72, PDF_PAGE_H_IN * 72);
+        downloadBlob(pdf, "dominik-notes.pdf", "application/pdf");
+        statusEl.textContent = "PDF saved";
+        return { pages: canvases.length, bytes: pdf.length };
+      }
+
       document.getElementById("saveBtn").addEventListener("click", downloadTxt);
 
       function downloadTxt() {
@@ -667,6 +1025,13 @@
       document.getElementById("printBtn").addEventListener("click", function () {
         syncPrint();
         window.print();
+      });
+
+      document.getElementById("pdfBtn").addEventListener("click", function () {
+        downloadPdf().catch(function (err) {
+          console.error(err);
+          statusEl.textContent = "PDF failed";
+        });
       });
 
       window.addEventListener("beforeprint", syncPrint);
