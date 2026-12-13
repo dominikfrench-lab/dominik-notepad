@@ -5,6 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="only light">
   <title>Dominik Notepad</title>
+
+  <!-- Installable web app (PWA). All paths are relative so they work
+       under the GitHub Pages subpath /dominik-notepad/. -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#1f2623">
+  <link rel="icon" href="./icons/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Notepad">
+  <meta name="application-name" content="Dominik Notepad">
   <style>
     /*
       Dominik's Notepad — a lined-paper editor that can only type in
@@ -209,6 +223,40 @@
       transform: translateX(-50%) translateY(0);
     }
 
+    /* ---- Install button, iPhone tip, update toast -------------------- */
+
+    button.install {
+      background: #2b4f7a;
+      border-color: #3d6a9e;
+    }
+    button.install:hover { background: #34608f; }
+    button.install[hidden] { display: none; }
+
+    .install-tip {
+      margin: 10px 4px 0;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: #f3efe6;
+      background: #2b4f7a;
+      border: 1px solid #3d6a9e;
+      border-radius: 8px;
+    }
+    .install-tip[hidden] { display: none; }
+
+    .update-toast {
+      position: fixed;
+      left: 50%;
+      top: calc(12px + env(safe-area-inset-top));
+      transform: translateX(-50%);
+      z-index: 20;
+      background: #2f6f55;
+      border-color: #9ad0b4;
+      color: #ffffff;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    .update-toast[hidden] { display: none; }
+
     /* ---- Lined paper ------------------------------------------------ */
 
     .desk { padding: 4px 0 8px; }
@@ -322,7 +370,7 @@
         -webkit-print-color-adjust: exact;
       }
 
-      .app, .toast { display: none !important; }
+      .app, .toast, .update-toast { display: none !important; }
 
       .print-sheet {
         display: block;
@@ -416,12 +464,18 @@
           </div>
         </div>
 
+        <button type="button" id="installBtn" class="install" hidden title="Install Dominik Notepad as an app">Install app</button>
+
         <label class="print-toggle group">
           <input type="checkbox" id="printLines" checked>
           Print with lines
         </label>
       </div>
     </header>
+
+    <p class="install-tip" id="installTip" hidden>
+      To install on iPhone or iPad: Tap Share, then Add to Home Screen.
+    </p>
 
     <p class="hint">
       This page types only in your handwriting. The font has letters, spaces,
@@ -451,6 +505,8 @@
   <!-- Print only: a full copy of the text so every line prints, not just
        what is on screen. Kept in sync as you type. -->
   <pre id="printSheet" class="print-sheet" aria-hidden="true"></pre>
+
+  <button type="button" class="update-toast" id="updateToast" hidden>Update available - tap to refresh</button>
 
   <div class="toast" id="toast" role="status">Numbers and other punctuation aren't in the font yet, so they were left out.</div>
 
@@ -1044,6 +1100,125 @@
       });
 
       window.addEventListener("resize", fitEditor);
+
+      /* ============================================================
+         Installable app (PWA)
+         - registers the service worker so the notepad opens offline
+         - shows an "Install app" button where the browser supports it
+         - shows a tip on iPhone/iPad, where installing is done by hand
+         - offers "Update available - tap to refresh" when a new
+           version has been downloaded
+         ============================================================ */
+
+      var installBtn = document.getElementById("installBtn");
+      var installTip = document.getElementById("installTip");
+      var updateToast = document.getElementById("updateToast");
+      var deferredInstall = null;
+
+      function isStandalone() {
+        return (window.matchMedia && (
+          window.matchMedia("(display-mode: standalone)").matches ||
+          window.matchMedia("(display-mode: fullscreen)").matches ||
+          window.matchMedia("(display-mode: minimal-ui)").matches ||
+          window.matchMedia("(display-mode: window-controls-overlay)").matches
+        )) || window.navigator.standalone === true;
+      }
+
+      function isIOS() {
+        var ua = navigator.userAgent || "";
+        // iPadOS reports itself as a Mac, so also check for touch.
+        return /iphone|ipad|ipod/i.test(ua) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      }
+
+      function hideInstallUI() {
+        installBtn.hidden = true;
+        installTip.hidden = true;
+      }
+
+      // Chrome / Edge / Android / Chromebook: the browser tells us when
+      // the app can be installed.
+      window.addEventListener("beforeinstallprompt", function (e) {
+        e.preventDefault();
+        deferredInstall = e;
+        if (!isStandalone()) installBtn.hidden = false;
+      });
+
+      window.addEventListener("appinstalled", function () {
+        deferredInstall = null;
+        hideInstallUI();
+        statusEl.textContent = "Installed";
+      });
+
+      installBtn.addEventListener("click", function () {
+        if (deferredInstall) {
+          var promptEvent = deferredInstall;
+          deferredInstall = null;
+          installBtn.hidden = true;
+          promptEvent.prompt();
+          if (promptEvent.userChoice && promptEvent.userChoice.then) {
+            promptEvent.userChoice.catch(function () {});
+          }
+        } else if (isIOS()) {
+          installTip.hidden = !installTip.hidden;
+        }
+      });
+
+      if (isStandalone()) {
+        hideInstallUI();
+        document.body.classList.add("standalone");
+      } else if (isIOS()) {
+        // iOS Safari has no install prompt, so the button shows the tip.
+        installBtn.hidden = false;
+      }
+
+      // Service workers only run over http(s), not when the file is
+      // opened directly from disk (file://).
+      if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+        var refreshing = false;
+        var hadController = !!navigator.serviceWorker.controller;
+
+        function offerUpdate(worker) {
+          if (!worker) return;
+          updateToast.hidden = false;
+          updateToast.onclick = function () {
+            updateToast.hidden = true;
+            worker.postMessage({ type: "SKIP_WAITING" });
+          };
+        }
+
+        // When the new worker takes over, reload once to show it.
+        navigator.serviceWorker.addEventListener("controllerchange", function () {
+          if (!hadController) { hadController = true; return; }
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(function (reg) {
+            // An update downloaded earlier and still waiting.
+            if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+
+            reg.addEventListener("updatefound", function () {
+              var worker = reg.installing;
+              if (!worker) return;
+              worker.addEventListener("statechange", function () {
+                if (worker.state === "installed" && navigator.serviceWorker.controller) {
+                  offerUpdate(worker);
+                }
+              });
+            });
+
+            // Look for a new version whenever the app comes back to the front.
+            document.addEventListener("visibilitychange", function () {
+              if (document.visibilityState === "visible") reg.update().catch(function () {});
+            });
+          }).catch(function () {
+            // Offline support is a bonus; the notepad still works without it.
+          });
+        });
+      }
 
       // Load the embedded font first so a fallback face never flashes.
       restore();
